@@ -50,6 +50,17 @@
   .fastest-box { background:linear-gradient(90deg,#b8860b,#ffd700,#b8860b); color:#000; padding:12px; border-radius:8px; font-weight:bold; text-align:center; font-size:1.2rem; margin-bottom:12px; }
   .hidden { display:none !important; }
   @keyframes pop { 0% { transform:scale(.8); } 100% { transform:scale(1); } }
+  input.qin,textarea.qin{width:100%;padding:8px;margin:4px 0;font-size:1rem;text-align:left;border:1px solid var(--gold);border-radius:6px;font-family:inherit}
+  .choice-btn span{font-size:1.1rem;padding:0 6px;text-align:center}
+  .q-box{background:rgba(0,0,0,.6);border:2px solid var(--gold);border-radius:12px;padding:14px;margin-bottom:15px;font-size:1.3rem;font-weight:bold;text-align:center;white-space:pre-wrap}
+  body.screen .container{max-width:1400px}
+  .scr-status{font-size:2rem;font-weight:bold;text-align:center;color:var(--gold);margin-bottom:10px}
+  .scr-q{font-size:2.6rem;font-weight:bold;text-align:center;padding:24px;background:rgba(0,0,0,.6);border:3px solid var(--gold);border-radius:16px;margin-bottom:16px;white-space:pre-wrap}
+  .scr-choices{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+  .scr-ch{border:4px solid rgba(255,255,255,.6);border-radius:16px;padding:24px;font-size:2rem;font-weight:bold;text-shadow:2px 2px 4px rgba(0,0,0,.6);transition:opacity .3s}
+  .scr-ch.dim{opacity:.25}
+  .scr-ch.correct{border-color:var(--gold);box-shadow:0 0 30px var(--gold)}
+  #scr-ranking td{font-size:1.5rem}
 </style>
 </head>
 <body>
@@ -71,6 +82,7 @@
         <div>現在：<span id="disp-score" class="score-badge">0</span> pt</div>
       </div>
       <div id="player-status-msg" class="message-box">次の問題の出題をお待ちください…</div>
+      <div id="question-box" class="q-box hidden"></div>
       <div id="player-result-banner" class="result-banner hidden"></div>
       <div class="quiz-grid">
         <button id="btn-A" class="choice-btn choice-A" onclick="submitAnswer('A')" disabled>A<span>赤</span></button>
@@ -81,6 +93,25 @@
       <p style="text-align:center;font-size:.8rem;color:#888;margin-top:15px;">
         ※チーム名の間違いは<a href="#" onclick="renameTeam();return false;" style="color:#aaa;">こちらから変更</a>（得点は引き継がれます）
       </p>
+    </div>
+  </div>
+
+  <!-- プロジェクター用 -->
+  <div id="screen-view" class="hidden">
+    <div id="scr-status" class="scr-status">接続中…</div>
+    <div id="scr-qwrap" class="hidden">
+      <div id="scr-q" class="scr-q"></div>
+      <div class="scr-choices">
+        <div id="scr-A" class="scr-ch choice-A"></div>
+        <div id="scr-B" class="scr-ch choice-B"></div>
+        <div id="scr-C" class="scr-ch choice-C"></div>
+        <div id="scr-D" class="scr-ch choice-D"></div>
+      </div>
+    </div>
+    <div id="scr-fastest" class="fastest-box hidden" style="font-size:1.6rem"></div>
+    <div class="admin-box">
+      <h3>総合成績ランキング（上位10チーム）</h3>
+      <table><tbody id="scr-ranking"></tbody></table>
     </div>
   </div>
 
@@ -98,6 +129,14 @@
     <div class="admin-panel">
       <div class="admin-box">
         <h3>進行コントロール（参加：<span id="team-count">0</span>チーム）</h3>
+        <div style="margin-bottom:12px;">
+          <label>問題文と選択肢（空欄なら生徒・画面には表示されません）：</label>
+          <textarea id="q-text" class="qin" rows="2" placeholder="問題文"></textarea>
+          <input type="text" id="q-A" class="qin" placeholder="A（赤）の選択肢">
+          <input type="text" id="q-B" class="qin" placeholder="B（青）の選択肢">
+          <input type="text" id="q-C" class="qin" placeholder="C（黄）の選択肢">
+          <input type="text" id="q-D" class="qin" placeholder="D（緑）の選択肢">
+        </div>
         <div style="margin-bottom:12px;">
           <label>この問題の配点（基本点）：</label>
           <select id="base-points" style="padding:8px;font-size:1.1rem;border-radius:6px;width:100%;margin-top:5px;">
@@ -119,6 +158,7 @@
         </div>
         <div style="margin-top:15px;background:rgba(255,255,255,.1);padding:10px;border-radius:8px;">
           <div>現在の状態：<strong id="admin-state-text" style="color:var(--gold);">待機中</strong></div>
+          <div id="admin-q-now" style="margin-top:6px;font-size:.95rem;color:#ddd;white-space:pre-wrap;"></div>
           <div>回答済みチーム数：<strong id="answered-count" style="font-size:1.3rem;">0</strong> / <span id="total-teams-sub">0</span></div>
         </div>
         <div style="margin-top:20px;text-align:right;">
@@ -154,12 +194,13 @@
   const TS = firebase.database.ServerValue.TIMESTAMP;
   const $ = (id) => document.getElementById(id);
   const isAdmin = new URLSearchParams(location.search).get('admin') === '1';
+  const isScreen = new URLSearchParams(location.search).get('screen') === '1';
 
   // ==================== 生徒側 ====================
   let myUid = null, myTeamName = null;
   let localStart = 0, currentQuestionId = null, hasAnswered = false, latestStatus = null, sessionStarted = false;
 
-  if (!isAdmin) {
+  if (!isAdmin && !isScreen) {
     $('player-view').classList.remove('hidden');
     auth.signInAnonymously().catch(e => { $('connecting').textContent = '接続に失敗しました：' + e.message; });
     auth.onAuthStateChanged(async (u) => {
@@ -207,6 +248,7 @@
       if (!state) return;
       latestStatus = state.status;
       const msgEl = $('player-status-msg'), resBanner = $('player-result-banner');
+      showQuestion(state);
 
       if (state.status === 'OPEN') {
         resBanner.classList.add('hidden');
@@ -276,6 +318,13 @@
       });
   }
 
+  function showQuestion(state) {
+    const q = state.question, box = $('question-box');
+    const names = { A: '赤', B: '青', C: '黄', D: '緑' };
+    if (q && q.text && state.status !== 'WAITING') { box.textContent = q.text; box.classList.remove('hidden'); }
+    else box.classList.add('hidden');
+    ['A','B','C','D'].forEach(c => { document.querySelector('#btn-' + c + ' span').textContent = (q && q[c]) || names[c]; });
+  }
   function setButtonsDisabled(d) { ['A','B','C','D'].forEach(c => $('btn-' + c).disabled = d); }
   function clearSelection() { ['A','B','C','D'].forEach(c => $('btn-' + c).classList.remove('selected')); }
 
@@ -331,6 +380,7 @@
       const state = snap.val();
       if (!state) return;
       adminStatus = state.status;
+      $('admin-q-now').textContent = state.question ? '出題中：' + state.question.text : '';
       if (state.questionId !== adminCurrentQId) { adminCurrentQId = state.questionId; watchAnswers(adminCurrentQId); }
       const map = { OPEN: '回答受付中！', CLOSED: '受付締め切り', REVEALED: `正解発表済み（${state.correctAnswer}）`, WAITING: '待機中' };
       $('admin-state-text').textContent = map[state.status] || '待機中';
@@ -341,12 +391,14 @@
     if (adminStatus === 'OPEN' && !confirm('現在の問題はまだ受付中です。破棄して新しい問題を始めますか？')) return;
     if (adminStatus === 'CLOSED' && !confirm('現在の問題はまだ正解発表（採点）されていません。破棄して新しい問題を始めますか？')) return;
     $('fastest-winner-box').classList.add('hidden');
-    db.ref('gameState').set({
-      status: 'OPEN',
-      questionId: 'q_' + Date.now(),
-      basePoints: parseInt($('base-points').value, 10),
-      startedAt: TS
-    });
+    const gs = { status: 'OPEN', questionId: 'q_' + Date.now(), basePoints: parseInt($('base-points').value, 10), startedAt: TS };
+    const text = $('q-text').value.trim();
+    if (text) {
+      gs.question = { text };
+      ['A','B','C','D'].forEach(c => { gs.question[c] = $('q-' + c).value.trim(); });
+      ['q-text','q-A','q-B','q-C','q-D'].forEach(id => { $(id).value = ''; });
+    }
+    db.ref('gameState').set(gs);
   }
 
   function closeQuestion() {
@@ -383,6 +435,7 @@
         });
         updates['gameState/status'] = 'REVEALED';
         updates['gameState/correctAnswer'] = correct;
+        updates['gameState/fastest'] = fastestTeam ? { name: fastestTeam, timeMs: fastestTime } : null;
         return db.ref().update(updates).then(() => {
           const box = $('fastest-winner-box');
           box.textContent = fastestTeam ? `★ 最速正解王：${fastestTeam}（${(fastestTime / 1000).toFixed(2)}秒）★` : '今回の正解チームはいませんでした！';
@@ -398,6 +451,48 @@
     db.ref().set({ gameState: { status: 'WAITING' } })
       .then(() => alert('データを初期化しました。生徒側は自動で再登録されます。'))
       .catch(e => alert('失敗しました：' + e.message));
+  }
+
+  // ==================== プロジェクター画面 ====================
+  if (isScreen) {
+    document.body.classList.add('screen');
+    $('screen-view').classList.remove('hidden');
+    let scrStarted = false;
+    auth.onAuthStateChanged((u) => {
+      if (!u) { auth.signInAnonymously().catch(e => { $('scr-status').textContent = '接続に失敗しました：' + e.message; }); return; }
+      if (!scrStarted) { scrStarted = true; startScreen(); }
+    });
+  }
+  function startScreen() {
+    db.ref('teams').on('value', (snap) => {
+      const list = Object.values(snap.val() || {}).sort((a, b) => (b.score || 0) - (a.score || 0));
+      $('scr-ranking').innerHTML = list.slice(0, 10).map((t, i) => {
+        const r = i + 1;
+        return `<tr class="${r <= 3 ? 'rank-' + r : ''}"><td>${r}位</td><td>${escapeHtml(t.name || '')}</td><td>${t.score || 0} pt</td></tr>`;
+      }).join('');
+    });
+    db.ref('gameState').on('value', (snap) => {
+      const st = snap.val();
+      if (!st) { $('scr-status').textContent = '次の問題をお待ちください'; return; }
+      const q = st.question;
+      const map = { OPEN: '★ 回答受付中！ ★', CLOSED: '回答締め切り！', REVEALED: `正解は【 ${st.correctAnswer} 】！`, WAITING: '次の問題をお待ちください' };
+      $('scr-status').textContent = map[st.status] || '';
+      $('scr-qwrap').classList.toggle('hidden', !q || st.status === 'WAITING');
+      if (q) {
+        $('scr-q').textContent = q.text;
+        ['A','B','C','D'].forEach(c => {
+          const el = $('scr-' + c);
+          el.textContent = c + '：' + (q[c] || '');
+          el.classList.toggle('correct', st.status === 'REVEALED' && st.correctAnswer === c);
+          el.classList.toggle('dim', st.status === 'REVEALED' && st.correctAnswer !== c);
+        });
+      }
+      const fb = $('scr-fastest');
+      if (st.status === 'REVEALED' && st.fastest) {
+        fb.textContent = `★ 最速正解王：${st.fastest.name}（${(st.fastest.timeMs / 1000).toFixed(2)}秒）★`;
+        fb.classList.remove('hidden');
+      } else fb.classList.add('hidden');
+    });
   }
 
   function escapeHtml(s) {
