@@ -61,6 +61,8 @@
   .scr-ch.dim{opacity:.25}
   .scr-ch.correct{border-color:var(--gold);box-shadow:0 0 30px var(--gold)}
   #scr-ranking td{font-size:1.5rem}
+  details summary{cursor:pointer;color:var(--gold);margin:8px 0}
+  #ql-list li{margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -172,6 +174,27 @@
           <thead><tr><th>順位</th><th>チーム名</th><th>得点</th></tr></thead>
           <tbody id="ranking-body"></tbody>
         </table>
+      </div>
+
+      <div class="admin-box" style="grid-column:1/-1;">
+        <h3>問題リスト（事前登録）</h3>
+        <div id="ql-info" style="margin-bottom:10px;">問題が登録されていません</div>
+        <button class="control-btn btn-start" onclick="startFromList()">▶ 次の問題を出題（回答受付スタート）</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+          <button class="control-btn" style="width:auto;margin:0;padding:8px 12px;background:#444;" onclick="shiftIndex(-1)">← 1問戻る</button>
+          <input type="number" id="ql-jump" class="qin" min="1" placeholder="番号" style="width:90px;margin:0;">
+          <button class="control-btn" style="width:auto;margin:0;padding:8px 12px;background:#444;" onclick="jumpTo()">この番号の問題へ移動</button>
+        </div>
+        <details>
+          <summary>問題を登録・入れ替える（表を貼り付け）</summary>
+          <p style="font-size:.85rem;color:#ccc;">Excel／スプレッドシートで「問題文・A・B・C・D・配点」の順に並べた表をコピーして貼り付けます。配点は100／200／500のみ（省略可）。1行目が「問題…」で始まる見出し行なら自動で飛ばします。セル内で改行はしないでください。</p>
+          <textarea id="ql-paste" class="qin" rows="8" placeholder="ここに貼り付け"></textarea>
+          <button class="control-btn" style="background:#0068b7;" onclick="registerQuestions()">登録する（今の一覧を置き換え）</button>
+        </details>
+        <details>
+          <summary>登録済みの問題一覧</summary>
+          <ol id="ql-list"></ol>
+        </details>
       </div>
     </div>
   </div>
@@ -363,6 +386,7 @@
   function startAdmin() {
     if (adminStarted) return;
     adminStarted = true;
+    watchQuestions();
 
     db.ref('teams').on('value', (snap) => {
       allTeamsCache = snap.val() || {};
@@ -388,8 +412,8 @@
   }
 
   function startQuestion() {
-    if (adminStatus === 'OPEN' && !confirm('現在の問題はまだ受付中です。破棄して新しい問題を始めますか？')) return;
-    if (adminStatus === 'CLOSED' && !confirm('現在の問題はまだ正解発表（採点）されていません。破棄して新しい問題を始めますか？')) return;
+    if (adminStatus === 'OPEN' && !confirm('現在の問題はまだ受付中です。破棄して新しい問題を始めますか？')) return false;
+    if (adminStatus === 'CLOSED' && !confirm('現在の問題はまだ正解発表（採点）されていません。破棄して新しい問題を始めますか？')) return false;
     $('fastest-winner-box').classList.add('hidden');
     const gs = { status: 'OPEN', questionId: 'q_' + Date.now(), basePoints: parseInt($('base-points').value, 10), startedAt: TS };
     const text = $('q-text').value.trim();
@@ -399,6 +423,7 @@
       ['q-text','q-A','q-B','q-C','q-D'].forEach(id => { $(id).value = ''; });
     }
     db.ref('gameState').set(gs);
+    return true;
   }
 
   function closeQuestion() {
@@ -451,6 +476,61 @@
     db.ref().set({ gameState: { status: 'WAITING' } })
       .then(() => alert('データを初期化しました。生徒側は自動で再登録されます。'))
       .catch(e => alert('失敗しました：' + e.message));
+  }
+
+  // ==================== 問題リスト ====================
+  let qItems = [], qIndex = 0;
+  function watchQuestions() {
+    db.ref('questions').on('value', (snap) => {
+      const v = snap.val() || {};
+      qItems = Object.values(v.items || {});
+      qIndex = v.index || 0;
+      renderQuestionList();
+    });
+  }
+  function renderQuestionList() {
+    const info = $('ql-info');
+    if (!qItems.length) info.textContent = '問題が登録されていません。下の「問題を登録・入れ替える」から表を貼り付けてください';
+    else if (qIndex >= qItems.length) info.textContent = `全${qItems.length}問が終了しました（「この番号の問題へ移動」で戻れます）`;
+    else info.innerHTML = `次は <strong style="color:var(--gold)">第${qIndex + 1}問 / 全${qItems.length}問</strong><br>${escapeHtml(qItems[qIndex].text)}`;
+    $('ql-list').innerHTML = qItems.map((q, i) =>
+      `<li${i === qIndex ? ' style="color:var(--gold);font-weight:bold"' : ''}>${escapeHtml(q.text)}<br><small>A:${escapeHtml(q.A || '')} / B:${escapeHtml(q.B || '')} / C:${escapeHtml(q.C || '')} / D:${escapeHtml(q.D || '')}${q.points ? ' / ' + q.points + 'pt' : ''}</small></li>`
+    ).join('');
+  }
+  function startFromList() {
+    if (qIndex >= qItems.length) { alert(qItems.length ? 'すべての問題を出題しました。「この番号の問題へ移動」で戻れます' : '先に問題を登録してください'); return; }
+    const q = qItems[qIndex];
+    $('q-text').value = q.text;
+    ['A','B','C','D'].forEach(c => { $('q-' + c).value = q[c] || ''; });
+    if (['100','200','500'].includes(String(q.points))) $('base-points').value = String(q.points);
+    if (startQuestion()) db.ref('questions/index').set(qIndex + 1);
+    else ['q-text','q-A','q-B','q-C','q-D'].forEach(id => { $(id).value = ''; });
+  }
+  function shiftIndex(d) {
+    db.ref('questions/index').set(Math.min(Math.max(qIndex + d, 0), qItems.length));
+  }
+  function jumpTo() {
+    const n = parseInt($('ql-jump').value, 10);
+    if (!(n >= 1 && n <= qItems.length)) { alert('1〜' + qItems.length + ' の番号を入力してください'); return; }
+    db.ref('questions/index').set(n - 1);
+  }
+  function registerQuestions() {
+    const items = [], bad = [];
+    $('ql-paste').value.replace(/\r/g, '').split('\n').filter(l => l.trim()).forEach((line, i) => {
+      const cells = (line.includes('\t') ? line.split('\t') : line.split(',')).map(c => c.trim().replace(/^"(.*)"$/, '$1'));
+      if (i === 0 && /^問題/.test(cells[0])) return;
+      const [text, A, B, C, D, pts] = cells;
+      if (!text || !A || !B) { bad.push(i + 1); return; }
+      const it = { text, A, B, C: C || '', D: D || '' };
+      if (['100','200','500'].includes(pts)) it.points = parseInt(pts, 10);
+      items.push(it);
+    });
+    if (bad.length && !confirm(`${bad.join('、')}行目は問題文・A・Bのいずれかが空のため登録できません。残りを登録しますか？`)) return;
+    if (!items.length) { alert('登録できる問題がありません'); return; }
+    if (qItems.length && !confirm(`現在の${qItems.length}問を、${items.length}問で置き換えます。よろしいですか？`)) return;
+    db.ref('questions').set({ items, index: 0 })
+      .then(() => { $('ql-paste').value = ''; alert(items.length + '問を登録しました'); })
+      .catch(e => alert('登録に失敗しました：' + e.message));
   }
 
   // ==================== プロジェクター画面 ====================
