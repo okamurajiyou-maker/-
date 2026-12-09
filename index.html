@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>オールスター感謝祭風 クイズリモコン</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<style>
+  :root { --gold:#ffd700; --gold-dark:#b8860b; --red:#e60012; --blue:#0068b7; --yellow:#f39800; --green:#009944; }
+  * { box-sizing:border-box; font-family:"Hiragino Kaku Gothic ProN","Meiryo",sans-serif; }
+  body { margin:0; background:radial-gradient(circle at center,#1b2759 0%,#070b19 100%); color:#fff; min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  header { width:100%; background:linear-gradient(90deg,#8b0000,#d4af37,#8b0000); padding:10px; text-align:center; font-weight:bold; font-size:1.2rem; text-shadow:1px 1px 3px #000; box-shadow:0 3px 10px rgba(0,0,0,.5); }
+  .container { width:100%; max-width:900px; padding:15px; flex:1; display:flex; flex-direction:column; }
+  .card { background:rgba(255,255,255,.08); border:2px solid var(--gold); border-radius:12px; padding:20px; text-align:center; margin-bottom:15px; }
+  input[type="text"],input[type="email"],input[type="password"] { width:100%; padding:14px; font-size:1.2rem; border-radius:8px; border:2px solid var(--gold); margin:10px 0; text-align:center; }
+  .btn-primary { background:linear-gradient(180deg,#ffd700,#e6ac00); color:#000; font-weight:bold; font-size:1.2rem; padding:14px 28px; border:none; border-radius:8px; cursor:pointer; width:100%; box-shadow:0 4px 0 #997300; }
+  .btn-primary:active { transform:translateY(3px); box-shadow:0 1px 0 #997300; }
+  .status-bar { display:flex; justify-content:space-between; align-items:center; background:rgba(0,0,0,.5); padding:10px 15px; border-radius:8px; border:1px solid var(--gold-dark); margin-bottom:15px; font-size:1.1rem; }
+  .score-badge { color:var(--gold); font-weight:bold; font-size:1.4rem; }
+  .quiz-grid { display:grid; grid-template-columns:1fr 1fr; gap:15px; flex:1; min-height:320px; }
+  .choice-btn { border:3px solid rgba(255,255,255,.6); border-radius:16px; font-size:3rem; font-weight:bold; color:#fff; cursor:pointer; text-shadow:2px 2px 4px rgba(0,0,0,.6); transition:transform .1s,opacity .2s; display:flex; flex-direction:column; justify-content:center; align-items:center; }
+  .choice-btn span { font-size:1rem; margin-top:5px; }
+  .choice-A { background:var(--red); box-shadow:0 6px 0 #80000a; }
+  .choice-B { background:var(--blue); box-shadow:0 6px 0 #003863; }
+  .choice-C { background:var(--yellow); box-shadow:0 6px 0 #8c5700; }
+  .choice-D { background:var(--green); box-shadow:0 6px 0 #004d22; }
+  .choice-btn:active:not(:disabled) { transform:translateY(4px); box-shadow:none; }
+  .choice-btn:disabled { opacity:.35; cursor:not-allowed; }
+  .choice-btn.selected { opacity:1 !important; border:6px solid var(--gold); transform:scale(1.03); box-shadow:0 0 20px var(--gold); }
+  .message-box { font-size:1.4rem; font-weight:bold; text-align:center; padding:15px; background:rgba(0,0,0,.6); border-radius:10px; margin-bottom:15px; border:1px solid rgba(255,215,0,.4); }
+  .result-banner { padding:20px; border-radius:12px; font-size:1.8rem; font-weight:bold; text-align:center; margin-bottom:15px; animation:pop .3s ease; }
+  .res-correct { background:linear-gradient(135deg,#d4af37,#ffdf00); color:#000; }
+  .res-wrong { background:#333; color:#aaa; border:2px solid #666; }
+  .admin-panel { display:grid; grid-template-columns:1fr 1fr; gap:15px; }
+  @media (max-width:700px) { .admin-panel { grid-template-columns:1fr; } }
+  .admin-box { background:rgba(0,0,0,.65); border:2px solid var(--gold); border-radius:12px; padding:15px; }
+  .admin-box h3 { margin-top:0; color:var(--gold); border-bottom:1px solid #555; padding-bottom:8px; }
+  .control-btn { width:100%; padding:14px; font-size:1.1rem; font-weight:bold; border:none; border-radius:8px; cursor:pointer; margin-bottom:10px; color:#fff; }
+  .btn-start { background:#009944; } .btn-close { background:#e60012; }
+  .ans-group { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+  .ans-btn { padding:15px 0; font-size:1.4rem; font-weight:bold; border:2px solid #fff; border-radius:8px; color:#fff; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; margin-top:10px; }
+  th,td { padding:10px; text-align:left; border-bottom:1px solid rgba(255,255,255,.2); font-size:1.1rem; }
+  th { color:var(--gold); }
+  .rank-1 { color:#ffd700; font-weight:bold; font-size:1.3rem; }
+  .rank-2 { color:#e0e0e0; font-weight:bold; }
+  .rank-3 { color:#cd7f32; font-weight:bold; }
+  .fastest-box { background:linear-gradient(90deg,#b8860b,#ffd700,#b8860b); color:#000; padding:12px; border-radius:8px; font-weight:bold; text-align:center; font-size:1.2rem; margin-bottom:12px; }
+  .hidden { display:none !important; }
+  @keyframes pop { 0% { transform:scale(.8); } 100% { transform:scale(1); } }
+</style>
+</head>
+<body>
+<header>★ ALL-STAR SCHOOL QUIZ ★</header>
+<div class="container">
+
+  <!-- 生徒用 -->
+  <div id="player-view" class="hidden">
+    <div id="register-box" class="card hidden">
+      <h2>チーム登録</h2>
+      <p>クラスとチーム名を入力してください<br><small>（例：2年3組 Aチーム）</small></p>
+      <input type="text" id="team-name-input" placeholder="チーム名を入力（15文字以内）" maxlength="15">
+      <button class="btn-primary" onclick="registerTeam()">クイズに参加する！</button>
+    </div>
+    <div id="connecting" class="message-box">接続中…</div>
+    <div id="play-box" class="hidden">
+      <div class="status-bar">
+        <div>チーム：<strong id="disp-team-name">-</strong></div>
+        <div>現在：<span id="disp-score" class="score-badge">0</span> pt</div>
+      </div>
+      <div id="player-status-msg" class="message-box">次の問題の出題をお待ちください…</div>
+      <div id="player-result-banner" class="result-banner hidden"></div>
+      <div class="quiz-grid">
+        <button id="btn-A" class="choice-btn choice-A" onclick="submitAnswer('A')" disabled>A<span>赤</span></button>
+        <button id="btn-B" class="choice-btn choice-B" onclick="submitAnswer('B')" disabled>B<span>青</span></button>
+        <button id="btn-C" class="choice-btn choice-C" onclick="submitAnswer('C')" disabled>C<span>黄</span></button>
+        <button id="btn-D" class="choice-btn choice-D" onclick="submitAnswer('D')" disabled>D<span>緑</span></button>
+      </div>
+      <p style="text-align:center;font-size:.8rem;color:#888;margin-top:15px;">
+        ※チーム名の間違いは<a href="#" onclick="renameTeam();return false;" style="color:#aaa;">こちらから変更</a>（得点は引き継がれます）
+      </p>
+    </div>
+  </div>
+
+  <!-- 司会者ログイン -->
+  <div id="admin-login" class="card hidden">
+    <h2>司会者ログイン</h2>
+    <input type="email" id="admin-email" placeholder="メールアドレス" autocomplete="username">
+    <input type="password" id="admin-pass" placeholder="パスワード" autocomplete="current-password">
+    <button class="btn-primary" onclick="adminLogin()">ログイン</button>
+    <p id="admin-login-msg" style="color:#ff8080;"></p>
+  </div>
+
+  <!-- 司会者用 -->
+  <div id="admin-view" class="hidden">
+    <div class="admin-panel">
+      <div class="admin-box">
+        <h3>進行コントロール（参加：<span id="team-count">0</span>チーム）</h3>
+        <div style="margin-bottom:12px;">
+          <label>この問題の配点（基本点）：</label>
+          <select id="base-points" style="padding:8px;font-size:1.1rem;border-radius:6px;width:100%;margin-top:5px;">
+            <option value="100">通常問題：100 pt（＋早押し最大50pt）</option>
+            <option value="200">後半問題：200 pt（＋早押し最大100pt）</option>
+            <option value="500">最終・実演問題：500 pt（＋早押し最大100pt）</option>
+          </select>
+        </div>
+        <button class="control-btn btn-start" onclick="startQuestion()">① 回答受付スタート（早押し開始）</button>
+        <button class="control-btn btn-close" onclick="closeQuestion()">② アンサーチェック（受付締め切り）</button>
+        <div style="margin-top:15px;border-top:1px solid #555;padding-top:10px;">
+          <label>③ 正解を発表してポイント加算：</label>
+          <div class="ans-group">
+            <button class="ans-btn choice-A" onclick="revealAnswer('A')">A</button>
+            <button class="ans-btn choice-B" onclick="revealAnswer('B')">B</button>
+            <button class="ans-btn choice-C" onclick="revealAnswer('C')">C</button>
+            <button class="ans-btn choice-D" onclick="revealAnswer('D')">D</button>
+          </div>
+        </div>
+        <div style="margin-top:15px;background:rgba(255,255,255,.1);padding:10px;border-radius:8px;">
+          <div>現在の状態：<strong id="admin-state-text" style="color:var(--gold);">待機中</strong></div>
+          <div>回答済みチーム数：<strong id="answered-count" style="font-size:1.3rem;">0</strong> / <span id="total-teams-sub">0</span></div>
+        </div>
+        <div style="margin-top:20px;text-align:right;">
+          <button onclick="resetAllData()" style="background:#444;color:#ccc;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;font-size:.8rem;">全データ初期化（テスト後用）</button>
+        </div>
+      </div>
+      <div class="admin-box">
+        <h3>総合成績ランキング（上位15チーム）</h3>
+        <div id="fastest-winner-box" class="fastest-box hidden"></div>
+        <table>
+          <thead><tr><th>順位</th><th>チーム名</th><th>得点</th></tr></thead>
+          <tbody id="ranking-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ===== ★ご自身の設定に置き換えてください★ =====
+  const firebaseConfig = {
+    apiKey: "AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    authDomain: "your-project.firebaseapp.com",
+    databaseURL: "https://your-project-default-rtdb.firebaseio.com",
+    projectId: "your-project",
+    storageBucket: "your-project.appspot.com",
+    messagingSenderId: "1234567890",
+    appId: "1:1234567890:web:abcdef123456"
+  };
+  // Firebase Authenticationで作成した司会者アカウントのUID（database.rules.json の ADMIN_UID と同じ値）
+  const ADMIN_UID = "ADMIN_UID";
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database();
+  const auth = firebase.auth();
+  const TS = firebase.database.ServerValue.TIMESTAMP;
+  const $ = (id) => document.getElementById(id);
+  const isAdmin = new URLSearchParams(location.search).get('admin') === '1';
+
+  // ==================== 生徒側 ====================
+  let myUid = null, myTeamName = null;
+  let localStart = 0, currentQuestionId = null, hasAnswered = false, latestStatus = null, sessionStarted = false;
+
+  if (!isAdmin) {
+    $('player-view').classList.remove('hidden');
+    auth.signInAnonymously().catch(e => { $('connecting').textContent = '接続に失敗しました：' + e.message; });
+    auth.onAuthStateChanged(async (u) => {
+      if (!u) return;
+      myUid = u.uid;
+      const snap = await db.ref('teams/' + myUid + '/name').once('value');
+      $('connecting').classList.add('hidden');
+      if (snap.val()) { myTeamName = snap.val(); initPlayerSession(); }
+      else $('register-box').classList.remove('hidden');
+    });
+  }
+
+  function registerTeam() {
+    const name = $('team-name-input').value.trim();
+    if (!name) { alert('チーム名を入力してください'); return; }
+    if (!myUid) { alert('接続中です。少し待ってからもう一度押してください'); return; }
+    db.ref().update({ ['teams/' + myUid + '/name']: name, ['teams/' + myUid + '/score']: 0 })
+      .then(() => { myTeamName = name; $('register-box').classList.add('hidden'); initPlayerSession(); })
+      .catch(e => alert('登録できませんでした：' + e.message));
+  }
+
+  function renameTeam() {
+    const n = (prompt('新しいチーム名（15文字以内）', myTeamName) || '').trim().slice(0, 15);
+    if (!n) return;
+    db.ref('teams/' + myUid + '/name').set(n).then(() => { myTeamName = n; $('disp-team-name').textContent = n; });
+  }
+
+  function initPlayerSession() {
+    if (sessionStarted) return;
+    sessionStarted = true;
+    $('play-box').classList.remove('hidden');
+    $('disp-team-name').textContent = myTeamName;
+
+    db.ref('teams/' + myUid).on('value', (snap) => {
+      const d = snap.val();
+      if (!d) { // 管理者が全初期化した場合は自動で再登録
+        db.ref().update({ ['teams/' + myUid + '/name']: myTeamName, ['teams/' + myUid + '/score']: 0 });
+        return;
+      }
+      $('disp-score').textContent = d.score || 0;
+    });
+
+    db.ref('gameState').on('value', (snap) => {
+      const state = snap.val();
+      if (!state) return;
+      latestStatus = state.status;
+      const msgEl = $('player-status-msg'), resBanner = $('player-result-banner');
+
+      if (state.status === 'OPEN') {
+        resBanner.classList.add('hidden');
+        if (currentQuestionId !== state.questionId) {
+          currentQuestionId = state.questionId;
+          hasAnswered = true; // 回答済みか確認できるまでロック（リロードでの再回答防止）
+          clearSelection(); setButtonsDisabled(true);
+          localStart = performance.now();
+          msgEl.textContent = '準備中…'; msgEl.style.color = '#fff';
+          const qid = currentQuestionId;
+          db.ref(`answers/${qid}/${myUid}`).once('value').then((s) => {
+            if (qid !== currentQuestionId) return;
+            const a = s.val();
+            if (a) { markAnswered(a.choice); }
+            else if (latestStatus === 'OPEN') {
+              hasAnswered = false; setButtonsDisabled(false);
+              msgEl.textContent = '★ 回答受付中！早く押すほど高得点！ ★'; msgEl.style.color = '#ffd700';
+            }
+          });
+        }
+      } else if (state.status === 'CLOSED') {
+        setButtonsDisabled(true);
+        msgEl.textContent = '回答締め切り！正解発表をお待ちください…'; msgEl.style.color = '#fff';
+      } else if (state.status === 'REVEALED') {
+        setButtonsDisabled(true);
+        msgEl.textContent = `正解は【 ${state.correctAnswer} 】でした！`; msgEl.style.color = '#ffd700';
+        db.ref(`answers/${state.questionId}/${myUid}`).once('value', (s) => {
+          const ans = s.val();
+          resBanner.classList.remove('hidden', 'res-correct', 'res-wrong');
+          if (ans && ans.choice === state.correctAnswer) {
+            resBanner.classList.add('res-correct');
+            const t = ans.timeMs != null ? `<br><small>（回答タイム：${(ans.timeMs / 1000).toFixed(2)}秒）</small>` : '';
+            resBanner.innerHTML = `正解！！ ＋${ans.earnedPoints || 0} pt${t}`;
+          } else {
+            resBanner.classList.add('res-wrong');
+            resBanner.textContent = ans ? `残念！不正解（選択：${ans.choice}）` : '時間切れ（未回答）';
+          }
+        });
+      } else {
+        setButtonsDisabled(true); resBanner.classList.add('hidden');
+        msgEl.textContent = '次の問題の出題をお待ちください…'; msgEl.style.color = '#fff';
+      }
+    });
+  }
+
+  function markAnswered(choice) {
+    hasAnswered = true; setButtonsDisabled(true);
+    clearSelection();
+    $('btn-' + choice).classList.add('selected');
+    $('player-status-msg').textContent = `【 ${choice} 】で回答済みです。結果をお待ちください`;
+    $('player-status-msg').style.color = '#fff';
+  }
+
+  function submitAnswer(choice) {
+    if (hasAnswered || !currentQuestionId) return;
+    hasAnswered = true;
+    const elapsed = Math.round(performance.now() - localStart);
+    setButtonsDisabled(true);
+    $('btn-' + choice).classList.add('selected');
+    $('player-status-msg').textContent = `【 ${choice} 】で回答しました！（約${(elapsed / 1000).toFixed(2)}秒）`;
+    // 正式なタイムはサーバー時刻（at）から司会者側で計算
+    db.ref(`answers/${currentQuestionId}/${myUid}`).set({ choice, teamName: myTeamName, at: TS })
+      .catch(() => {
+        clearSelection();
+        $('player-status-msg').textContent = '送信できませんでした。受付が終了したか、通信エラーです';
+        if (latestStatus === 'OPEN') { hasAnswered = false; setButtonsDisabled(false); }
+      });
+  }
+
+  function setButtonsDisabled(d) { ['A','B','C','D'].forEach(c => $('btn-' + c).disabled = d); }
+  function clearSelection() { ['A','B','C','D'].forEach(c => $('btn-' + c).classList.remove('selected')); }
+
+  // ==================== 司会者側 ====================
+  let adminCurrentQId = null, adminStatus = null, allTeamsCache = {}, answersRef = null, adminStarted = false, revealing = false;
+
+  if (isAdmin) {
+    $('admin-login').classList.remove('hidden');
+    auth.onAuthStateChanged((u) => {
+      if (u && u.uid === ADMIN_UID) {
+        $('admin-login').classList.add('hidden');
+        $('admin-view').classList.remove('hidden');
+        startAdmin();
+      } else {
+        $('admin-login').classList.remove('hidden');
+        $('admin-view').classList.add('hidden');
+      }
+    });
+  }
+
+  function adminLogin() {
+    $('admin-login-msg').textContent = '';
+    auth.signInWithEmailAndPassword($('admin-email').value.trim(), $('admin-pass').value)
+      .then((c) => { if (c.user.uid !== ADMIN_UID) { $('admin-login-msg').textContent = 'このアカウントは司会者ではありません'; auth.signOut(); } })
+      .catch(e => { $('admin-login-msg').textContent = 'ログインできませんでした：' + e.message; });
+  }
+
+  function watchAnswers(qid) {
+    if (answersRef) { answersRef.off(); answersRef = null; }
+    $('answered-count').textContent = 0;
+    if (!qid) return;
+    answersRef = db.ref('answers/' + qid);
+    answersRef.on('value', (s) => { $('answered-count').textContent = Object.keys(s.val() || {}).length; });
+  }
+
+  function startAdmin() {
+    if (adminStarted) return;
+    adminStarted = true;
+
+    db.ref('teams').on('value', (snap) => {
+      allTeamsCache = snap.val() || {};
+      const list = Object.entries(allTeamsCache).map(([id, v]) => ({ id, ...v }));
+      $('team-count').textContent = list.length;
+      $('total-teams-sub').textContent = list.length;
+      list.sort((a, b) => (b.score || 0) - (a.score || 0));
+      $('ranking-body').innerHTML = list.slice(0, 15).map((t, i) => {
+        const r = i + 1;
+        return `<tr class="${r <= 3 ? 'rank-' + r : ''}"><td>${r}位</td><td>${escapeHtml(t.name || '')}</td><td>${t.score || 0} pt</td></tr>`;
+      }).join('');
+    });
+
+    db.ref('gameState').on('value', (snap) => {
+      const state = snap.val();
+      if (!state) return;
+      adminStatus = state.status;
+      if (state.questionId !== adminCurrentQId) { adminCurrentQId = state.questionId; watchAnswers(adminCurrentQId); }
+      const map = { OPEN: '回答受付中！', CLOSED: '受付締め切り', REVEALED: `正解発表済み（${state.correctAnswer}）`, WAITING: '待機中' };
+      $('admin-state-text').textContent = map[state.status] || '待機中';
+    });
+  }
+
+  function startQuestion() {
+    if (adminStatus === 'OPEN' && !confirm('現在の問題はまだ受付中です。破棄して新しい問題を始めますか？')) return;
+    if (adminStatus === 'CLOSED' && !confirm('現在の問題はまだ正解発表（採点）されていません。破棄して新しい問題を始めますか？')) return;
+    $('fastest-winner-box').classList.add('hidden');
+    db.ref('gameState').set({
+      status: 'OPEN',
+      questionId: 'q_' + Date.now(),
+      basePoints: parseInt($('base-points').value, 10),
+      startedAt: TS
+    });
+  }
+
+  function closeQuestion() {
+    if (adminStatus !== 'OPEN') return;
+    db.ref('gameState/status').set('CLOSED');
+  }
+
+  function revealAnswer(correct) {
+    if (revealing) return;
+    if (!adminCurrentQId) { alert('先に「① 回答受付スタート」を押してください'); return; }
+    revealing = true;
+    const qid = adminCurrentQId;
+
+    db.ref('gameState').once('value').then((stateSnap) => {
+      const state = stateSnap.val();
+      if (state.status === 'REVEALED') { alert('この問題はすでに正解発表・採点済みです。次の問題を開始してください。'); return; }
+      const base = state.basePoints || 100;
+      const maxBonus = base === 100 ? 50 : 100;
+      return db.ref('answers/' + qid).once('value').then((ansSnap) => {
+        const answers = ansSnap.val() || {};
+        const updates = {};
+        let fastestTeam = null, fastestTime = Infinity;
+        Object.entries(answers).forEach(([uid, ans]) => {
+          // 回答タイム = 回答のサーバー時刻 − 出題のサーバー時刻
+          const timeMs = Math.max(0, (ans.at || 0) - (state.startedAt || 0));
+          updates[`answers/${qid}/${uid}/timeMs`] = timeMs;
+          if (ans.choice === correct) {
+            const bonus = Math.round(maxBonus * Math.max(0, (15000 - timeMs) / 15000));
+            const earned = base + bonus;
+            updates[`teams/${uid}/score`] = firebase.database.ServerValue.increment(earned);
+            updates[`answers/${qid}/${uid}/earnedPoints`] = earned;
+            if (timeMs < fastestTime) { fastestTime = timeMs; fastestTeam = ans.teamName; }
+          }
+        });
+        updates['gameState/status'] = 'REVEALED';
+        updates['gameState/correctAnswer'] = correct;
+        return db.ref().update(updates).then(() => {
+          const box = $('fastest-winner-box');
+          box.textContent = fastestTeam ? `★ 最速正解王：${fastestTeam}（${(fastestTime / 1000).toFixed(2)}秒）★` : '今回の正解チームはいませんでした！';
+          box.classList.remove('hidden');
+        });
+      });
+    }).catch(e => alert('採点に失敗しました：' + e.message))
+      .finally(() => { revealing = false; });
+  }
+
+  function resetAllData() {
+    if (!confirm('全チームのスコアと回答履歴をリセットしますか？（本番直前のテストデータ消去用）')) return;
+    db.ref().set({ gameState: { status: 'WAITING' } })
+      .then(() => alert('データを初期化しました。生徒側は自動で再登録されます。'))
+      .catch(e => alert('失敗しました：' + e.message));
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+</script>
+</body>
+</html>
