@@ -75,7 +75,7 @@
       <h2>チーム登録</h2>
       <p>クラスとチーム名を入力してください<br><small>（例：2年3組 Aチーム）</small></p>
       <input type="text" id="team-name-input" placeholder="チーム名を入力（15文字以内）" maxlength="15">
-      <button class="btn-primary" onclick="registerTeam()">クイズに参加する！</button>
+      <button id="register-btn" class="btn-primary" onclick="registerTeam()">クイズに参加する！</button>
     </div>
     <div id="connecting" class="message-box">接続中…</div>
     <div id="play-box" class="hidden">
@@ -151,6 +151,7 @@
         <button class="control-btn btn-close" onclick="closeQuestion()">② アンサーチェック（受付締め切り）</button>
         <div style="margin-top:15px;border-top:1px solid #555;padding-top:10px;">
           <label>③ 正解を発表してポイント加算：</label>
+          <button id="btn-reveal-stored" class="control-btn hidden" style="background:#8a6d00;margin-top:8px;" onclick="revealStored()">★ 登録済みの正解で発表・採点</button>
           <div class="ans-group">
             <button class="ans-btn choice-A" onclick="revealAnswer('A')">A</button>
             <button class="ans-btn choice-B" onclick="revealAnswer('B')">B</button>
@@ -187,7 +188,7 @@
         </div>
         <details>
           <summary>問題を登録・入れ替える（表を貼り付け）</summary>
-          <p style="font-size:.85rem;color:#ccc;">Excel／スプレッドシートで「問題文・A・B・C・D・配点」の順に並べた表をコピーして貼り付けます。配点は100／200／500のみ（省略可）。1行目が「問題…」で始まる見出し行なら自動で飛ばします。セル内で改行はしないでください。</p>
+          <p style="font-size:.85rem;color:#ccc;">Excel／スプレッドシートで「問題文・A・B・C・D・正解・配点」の順に並べた表をコピーして貼り付けます。正解はA〜D、配点は100／200／500のみで、どちらも省略できます。1行目が「問題…」で始まる見出し行なら自動で飛ばします。セル内で改行はしないでください。</p>
           <textarea id="ql-paste" class="qin" rows="8" placeholder="ここに貼り付け"></textarea>
           <button class="control-btn" style="background:#0068b7;" onclick="registerQuestions()">登録する（今の一覧を置き換え）</button>
         </details>
@@ -236,13 +237,30 @@
     });
   }
 
-  function registerTeam() {
+  let registering = false;
+  async function registerTeam() {
+    if (registering) return;
     const name = $('team-name-input').value.trim();
     if (!name) { alert('チーム名を入力してください'); return; }
     if (!myUid) { alert('接続中です。少し待ってからもう一度押してください'); return; }
-    db.ref().update({ ['teams/' + myUid + '/name']: name, ['teams/' + myUid + '/score']: 0 })
-      .then(() => { myTeamName = name; $('register-box').classList.add('hidden'); initPlayerSession(); })
-      .catch(e => alert('登録できませんでした：' + e.message));
+    registering = true; $('register-btn').disabled = true;
+    const done = (n) => { myTeamName = n; $('register-box').classList.add('hidden'); initPlayerSession(); };
+    try {
+      const ex = await db.ref('teams/' + myUid + '/name').once('value');
+      if (ex.val()) { // すでに登録済み（二重タップ・別タブなど）は名前だけ更新
+        if (ex.val() !== name) await db.ref('teams/' + myUid + '/name').set(name);
+      } else {
+        await db.ref().update({ ['teams/' + myUid + '/name']: name, ['teams/' + myUid + '/score']: 0 });
+      }
+      done(name);
+    } catch (e) {
+      try { // 実は登録できていた場合は、そのまま参加させる
+        const chk = await db.ref('teams/' + myUid + '/name').once('value');
+        if (chk.val()) { done(chk.val()); return; }
+      } catch (_) {}
+      alert('登録できませんでした。もう一度押してください。\n（' + (e.code || e.message) + '）');
+      registering = false; $('register-btn').disabled = false;
+    }
   }
 
   function renameTeam() {
@@ -260,7 +278,7 @@
     db.ref('teams/' + myUid).on('value', (snap) => {
       const d = snap.val();
       if (!d) { // 管理者が全初期化した場合は自動で再登録
-        db.ref().update({ ['teams/' + myUid + '/name']: myTeamName, ['teams/' + myUid + '/score']: 0 });
+        db.ref().update({ ['teams/' + myUid + '/name']: myTeamName, ['teams/' + myUid + '/score']: 0 }).catch(() => {});
         return;
       }
       $('disp-score').textContent = d.score || 0;
@@ -423,6 +441,7 @@
       ['q-text','q-A','q-B','q-C','q-D'].forEach(id => { $(id).value = ''; });
     }
     db.ref('gameState').set(gs);
+    db.ref('questions/currentAnswer').set(null);
     return true;
   }
 
@@ -479,12 +498,14 @@
   }
 
   // ==================== 問題リスト ====================
-  let qItems = [], qIndex = 0;
+  let qItems = [], qIndex = 0, currentAnswer = null;
   function watchQuestions() {
     db.ref('questions').on('value', (snap) => {
       const v = snap.val() || {};
       qItems = Object.values(v.items || {});
       qIndex = v.index || 0;
+      currentAnswer = v.currentAnswer || null;
+      $('btn-reveal-stored').classList.toggle('hidden', !currentAnswer);
       renderQuestionList();
     });
   }
@@ -494,7 +515,7 @@
     else if (qIndex >= qItems.length) info.textContent = `全${qItems.length}問が終了しました（「この番号の問題へ移動」で戻れます）`;
     else info.innerHTML = `次は <strong style="color:var(--gold)">第${qIndex + 1}問 / 全${qItems.length}問</strong><br>${escapeHtml(qItems[qIndex].text)}`;
     $('ql-list').innerHTML = qItems.map((q, i) =>
-      `<li${i === qIndex ? ' style="color:var(--gold);font-weight:bold"' : ''}>${escapeHtml(q.text)}<br><small>A:${escapeHtml(q.A || '')} / B:${escapeHtml(q.B || '')} / C:${escapeHtml(q.C || '')} / D:${escapeHtml(q.D || '')}${q.points ? ' / ' + q.points + 'pt' : ''}</small></li>`
+      `<li${i === qIndex ? ' style="color:var(--gold);font-weight:bold"' : ''}>${escapeHtml(q.text)}<br><small>A:${escapeHtml(q.A || '')} / B:${escapeHtml(q.B || '')} / C:${escapeHtml(q.C || '')} / D:${escapeHtml(q.D || '')}${q.answer ? ' / 正解:' + q.answer : ''}${q.points ? ' / ' + q.points + 'pt' : ''}</small></li>`
     ).join('');
   }
   function startFromList() {
@@ -503,8 +524,15 @@
     $('q-text').value = q.text;
     ['A','B','C','D'].forEach(c => { $('q-' + c).value = q[c] || ''; });
     if (['100','200','500'].includes(String(q.points))) $('base-points').value = String(q.points);
-    if (startQuestion()) db.ref('questions/index').set(qIndex + 1);
+    if (startQuestion()) {
+      db.ref('questions/index').set(qIndex + 1);
+      if (q.answer) db.ref('questions/currentAnswer').set(q.answer);
+    }
     else ['q-text','q-A','q-B','q-C','q-D'].forEach(id => { $(id).value = ''; });
+  }
+  function revealStored() {
+    if (!currentAnswer) return;
+    if (confirm('登録済みの正解で採点して発表します。よろしいですか？')) revealAnswer(currentAnswer);
   }
   function shiftIndex(d) {
     db.ref('questions/index').set(Math.min(Math.max(qIndex + d, 0), qItems.length));
@@ -519,17 +547,27 @@
     $('ql-paste').value.replace(/\r/g, '').split('\n').filter(l => l.trim()).forEach((line, i) => {
       const cells = (line.includes('\t') ? line.split('\t') : line.split(',')).map(c => c.trim().replace(/^"(.*)"$/, '$1'));
       if (i === 0 && /^問題/.test(cells[0])) return;
-      const [text, A, B, C, D, pts] = cells;
+      const [text, A, B, C, D, c5, c6] = cells;
+      let answer = '', pts = '';
+      [c5, c6].forEach(x => {
+        const v = (x || '').normalize('NFKC').trim().toUpperCase();
+        if (/^[A-D]$/.test(v)) answer = v; else if (['100','200','500'].includes(v)) pts = v;
+      });
       if (!text || !A || !B) { bad.push(i + 1); return; }
       const it = { text, A, B, C: C || '', D: D || '' };
-      if (['100','200','500'].includes(pts)) it.points = parseInt(pts, 10);
+      if (pts) it.points = parseInt(pts, 10);
+      if (answer) { if (!it[answer]) { bad.push(i + 1); return; } it.answer = answer; }
       items.push(it);
     });
-    if (bad.length && !confirm(`${bad.join('、')}行目は問題文・A・Bのいずれかが空のため登録できません。残りを登録しますか？`)) return;
+    if (bad.length && !confirm(`${bad.join('、')}行目は、問題文・A・Bが空か、正解に指定した選択肢が空のため登録できません。残りを登録しますか？`)) return;
     if (!items.length) { alert('登録できる問題がありません'); return; }
     if (qItems.length && !confirm(`現在の${qItems.length}問を、${items.length}問で置き換えます。よろしいですか？`)) return;
     db.ref('questions').set({ items, index: 0 })
-      .then(() => { $('ql-paste').value = ''; alert(items.length + '問を登録しました'); })
+      .then(() => {
+        $('ql-paste').value = '';
+        const noAns = items.filter(x => !x.answer).length;
+        alert(items.length + '問を登録しました' + (noAns ? `（正解未設定：${noAns}問。その問題は発表時にA〜Dのボタンで選びます）` : ''));
+      })
       .catch(e => alert('登録に失敗しました：' + e.message));
   }
 
