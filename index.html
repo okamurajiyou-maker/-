@@ -63,6 +63,17 @@
   #scr-ranking td{font-size:1.5rem}
   details summary{cursor:pointer;color:var(--gold);margin:8px 0}
   #ql-list li{margin-bottom:6px}
+  .tm-btn{padding:6px 10px;border:none;border-radius:6px;background:#0068b7;color:#fff;cursor:pointer;font-size:.9rem}
+  .snd-btn{position:fixed;top:8px;right:8px;z-index:60;padding:10px 14px;border:2px solid var(--gold);border-radius:10px;background:rgba(0,0,0,.75);color:#fff;font-size:1rem;cursor:pointer}
+  .finale{position:fixed;inset:0;z-index:40;background:radial-gradient(circle at center,#3a1c71 0%,#0b1026 100%);overflow:auto;padding:24px;display:flex;flex-direction:column;align-items:center}
+  .finale-title{font-size:3rem;font-weight:bold;color:var(--gold);text-shadow:0 0 20px #b8860b;margin-bottom:16px}
+  #finale-list{width:100%;max-width:900px}
+  .fin-row{display:flex;align-items:center;gap:20px;background:rgba(0,0,0,.55);border:2px solid var(--gold);border-radius:12px;padding:12px 20px;margin-bottom:10px;font-size:2rem;font-weight:bold}
+  .fin-row .fr{min-width:110px;color:var(--gold)}
+  .fin-row .fn{flex:1}
+  .fin-row.top1{font-size:3rem;background:linear-gradient(90deg,#b8860b,#ffd700,#b8860b);color:#000}
+  .fin-row.top1 .fr{color:#000}
+  .fin-row.pop{animation:pop .4s ease}
 </style>
 </head>
 <body>
@@ -100,6 +111,11 @@
 
   <!-- プロジェクター用 -->
   <div id="screen-view" class="hidden">
+    <button id="snd-btn" class="snd-btn" onclick="toggleSound()">🔇 クリックで音を有効にする</button>
+    <div id="scr-finale" class="finale hidden">
+      <div class="finale-title">🏆 結果発表 🏆</div>
+      <div id="finale-list"></div>
+    </div>
     <div id="scr-status" class="scr-status">接続中…</div>
     <div id="scr-qwrap" class="hidden">
       <div id="scr-q" class="scr-q"></div>
@@ -197,6 +213,24 @@
           <ol id="ql-list"></ol>
         </details>
       </div>
+
+      <div class="admin-box" style="grid-column:1/-1;">
+        <h3>結果発表・保存・チーム管理</h3>
+        <div id="finale-info" style="margin-bottom:8px;">結果発表は未開始です</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#8a6d00;" onclick="finaleStart()">🏆 結果発表スタート（上位10チーム）</button>
+          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#009944;" onclick="finaleNext()">次の順位を発表</button>
+          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#444;" onclick="finaleEnd()">結果発表を終了</button>
+          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#0068b7;" onclick="exportCsv()">結果をCSV保存</button>
+        </div>
+        <details>
+          <summary>チーム管理（<span id="tm-count">0</span>チーム）</summary>
+          <table>
+            <thead><tr><th>順位</th><th>チーム名</th><th>得点</th><th>操作</th></tr></thead>
+            <tbody id="tm-body"></tbody>
+          </table>
+        </details>
+      </div>
     </div>
   </div>
 </div>
@@ -272,6 +306,7 @@
   function initPlayerSession() {
     if (sessionStarted) return;
     sessionStarted = true;
+    keepAwake();
     $('play-box').classList.remove('hidden');
     $('disp-team-name').textContent = myTeamName;
 
@@ -405,17 +440,17 @@
     if (adminStarted) return;
     adminStarted = true;
     watchQuestions();
+    watchFinale();
+    keepAwake();
 
     db.ref('teams').on('value', (snap) => {
       allTeamsCache = snap.val() || {};
-      const list = Object.entries(allTeamsCache).map(([id, v]) => ({ id, ...v }));
+      const list = rankedList(allTeamsCache);
       $('team-count').textContent = list.length;
       $('total-teams-sub').textContent = list.length;
-      list.sort((a, b) => (b.score || 0) - (a.score || 0));
-      $('ranking-body').innerHTML = list.slice(0, 15).map((t, i) => {
-        const r = i + 1;
-        return `<tr class="${r <= 3 ? 'rank-' + r : ''}"><td>${r}位</td><td>${escapeHtml(t.name || '')}</td><td>${t.score || 0} pt</td></tr>`;
-      }).join('');
+      $('ranking-body').innerHTML = list.slice(0, 15).map(t =>
+        `<tr class="${t.rank <= 3 ? 'rank-' + t.rank : ''}"><td>${t.rank}位</td><td>${escapeHtml(t.name)}</td><td>${t.score} pt</td></tr>`).join('');
+      renderTeamManage(list);
     });
 
     db.ref('gameState').on('value', (snap) => {
@@ -496,6 +531,82 @@
     db.ref().set({ gameState: { status: 'WAITING' } })
       .then(() => alert('データを初期化しました。生徒側は自動で再登録されます。'))
       .catch(e => alert('失敗しました：' + e.message));
+  }
+
+  // ==================== 共通ヘルパー・結果発表・チーム管理 ====================
+  function rankedList(obj) {
+    const list = Object.entries(obj || {}).map(([id, v]) => ({ id, name: v.name || '', score: v.score || 0 })).sort((a, b) => b.score - a.score);
+    let r = 0;
+    list.forEach((t, i) => { if (i === 0 || t.score !== list[i - 1].score) r = i + 1; t.rank = r; });
+    return list;
+  }
+  let keepAwakeOn = false, wakeLock = null;
+  async function keepAwake() {
+    keepAwakeOn = true;
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  document.addEventListener('visibilitychange', () => { if (keepAwakeOn && document.visibilityState === 'visible') keepAwake(); });
+
+  function renderTeamManage(list) {
+    $('tm-count').textContent = list.length;
+    $('tm-body').innerHTML = list.map(t =>
+      `<tr><td>${t.rank}</td><td>${escapeHtml(t.name)}</td><td>${t.score}</td><td style="white-space:nowrap"><button class="tm-btn" onclick="teamRename('${t.id}')">名前</button> <button class="tm-btn" onclick="teamScore('${t.id}')">点数</button> <button class="tm-btn" style="background:#8b0000" onclick="teamDelete('${t.id}')">削除</button></td></tr>`).join('');
+  }
+  function teamRename(id) {
+    const cur = (allTeamsCache[id] || {}).name || '';
+    const n = (prompt('新しいチーム名（15文字以内）', cur) || '').trim().slice(0, 15);
+    if (n) db.ref('teams/' + id + '/name').set(n).catch(e => alert('失敗しました：' + e.message));
+  }
+  function teamScore(id) {
+    const t = allTeamsCache[id] || {};
+    const v = (prompt(`「${t.name}」の現在の得点：${t.score || 0}pt\n加減する点数を入力（例：+50、-30）\nちょうどその点数にする場合は「=200」の形式`, '') || '').trim();
+    if (!v) return;
+    const m = v.match(/^(=)?\s*([+-]?\d+)$/);
+    if (!m) { alert('入力の形式が正しくありません'); return; }
+    const num = parseInt(m[2], 10);
+    const ref = db.ref('teams/' + id + '/score');
+    (m[1] ? ref.set(num) : ref.set(firebase.database.ServerValue.increment(num))).catch(e => alert('失敗しました：' + e.message));
+  }
+  function teamDelete(id) {
+    const t = allTeamsCache[id] || {};
+    if (!confirm(`「${t.name}」を削除しますか？\n（参加中の端末は、0点で自動的に再登録されます）`)) return;
+    db.ref('teams/' + id).remove().catch(e => alert('失敗しました：' + e.message));
+  }
+
+  let finaleState = null;
+  function watchFinale() {
+    db.ref('finale').on('value', (s) => { finaleState = s.val(); renderFinaleInfo(); });
+  }
+  function renderFinaleInfo() {
+    const f = finaleState;
+    $('finale-info').textContent = (f && f.active)
+      ? `結果発表中：${f.step || 0} / ${(f.list || []).length} 位まで公開`
+      : '結果発表は未開始です（プロジェクター画面に表示されます）';
+  }
+  function finaleStart() {
+    const list = rankedList(allTeamsCache).slice(0, 10).map(t => ({ rank: t.rank, name: t.name, score: t.score }));
+    if (!list.length) { alert('チームがありません'); return; }
+    if (!confirm('現在の順位で結果発表を始めます。プロジェクター画面が結果発表の画面に切り替わります。よろしいですか？')) return;
+    db.ref('finale').set({ active: true, step: 0, list });
+  }
+  function finaleNext() {
+    const f = finaleState;
+    if (!f || !f.active) { alert('先に「結果発表スタート」を押してください'); return; }
+    if ((f.step || 0) >= (f.list || []).length) { alert('すべての順位を発表しました'); return; }
+    db.ref('finale/step').set((f.step || 0) + 1);
+  }
+  function finaleEnd() { db.ref('finale').remove(); }
+
+  function exportCsv() {
+    const list = rankedList(allTeamsCache);
+    if (!list.length) { alert('チームがありません'); return; }
+    const esc = (v) => { let t = String(v); if (/^[=+\-@]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+    const rows = ['順位,チーム名,得点'].concat(list.map(t => `${t.rank},${esc(t.name)},${t.score}`));
+    const blob = new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'quiz-result.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   // ==================== 問題リスト ====================
@@ -581,6 +692,91 @@
       .catch(e => alert('登録に失敗しました：' + e.message));
   }
 
+  // ==================== 効果音（プロジェクター画面のみ・Web Audio） ====================
+  let actx = null, soundOn = false, thinkTimer = null, thinkStartTimer = null;
+  function toggleSound() {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    actx.resume();
+    soundOn = !soundOn;
+    $('snd-btn').textContent = soundOn ? '🔊 音あり（クリックでミュート）' : '🔇 ミュート中（クリックで音あり）';
+    if (soundOn) tone(880, 0, .15, 'triangle', .25); else stopThink();
+  }
+  function tone(f, at, dur, type, vol) {
+    if (!soundOn || !actx) return;
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + at;
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol || .2, t + .01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + .05);
+  }
+  function drum(at, vol) {
+    if (!soundOn || !actx) return;
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime + at;
+    o.type = 'sine'; o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(45, t + .15);
+    g.gain.setValueAtTime(vol || .5, t); g.gain.exponentialRampToValueAtTime(0.0001, t + .18);
+    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + .2);
+  }
+  function drumroll(sec) {
+    const n = Math.floor(sec / .06);
+    for (let i = 0; i < n; i++) drum(i * .06, .12 + .3 * i / n);
+  }
+  function stopThink() { clearTimeout(thinkStartTimer); clearInterval(thinkTimer); thinkTimer = null; }
+  const SND = {
+    question() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .12, .3, 'triangle', .25)); tone(1047, .5, .5, 'triangle', .2); },
+    think() {
+      stopThink(); let n = 0;
+      thinkTimer = setInterval(() => { if (n % 4 === 0) drum(0, .45); tone(n % 2 ? 660 : 880, 0, .06, 'square', .08); n++; }, 500);
+    },
+    closed() { drum(0, .6); tone(196, 0, .6, 'sawtooth', .18); tone(147, 0, .6, 'sawtooth', .15); },
+    correct() {
+      drumroll(.6);
+      [523, 659, 784].forEach(f => tone(f, .65, 1.0, 'triangle', .22));
+      [1047, 1319, 1568].forEach((f, i) => tone(f, .75 + i * .1, .6, 'triangle', .18));
+    },
+    none() { [392, 330, 262].forEach((f, i) => tone(f, i * .28, .3, 'sawtooth', .15)); },
+    rank() { drum(0, .6); tone(784, .05, .35, 'triangle', .25); },
+    finaleStart() { drumroll(1.2); tone(523, 1.25, .5, 'triangle', .22); },
+    finale() {
+      drumroll(1.2);
+      [523, 659, 784, 1047].forEach(f => tone(f, 1.25, 1.6, 'triangle', .2));
+      [1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 1.35 + i * .12, .7, 'triangle', .16));
+    }
+  };
+  let sndPrev = null;
+  function handleSound(st) {
+    const cur = { qid: st.questionId, status: st.status }, prev = sndPrev;
+    sndPrev = cur;
+    if (!prev) return; // 読み込み直後は鳴らさない
+    if (cur.status === 'OPEN' && (prev.qid !== cur.qid || prev.status !== 'OPEN')) {
+      stopThink(); SND.question();
+      thinkStartTimer = setTimeout(() => SND.think(), 1200);
+    } else if (cur.status !== prev.status) {
+      stopThink();
+      if (cur.status === 'CLOSED') SND.closed();
+      else if (cur.status === 'REVEALED') { if (st.fastest) SND.correct(); else SND.none(); }
+    }
+  }
+  let finPrevStep = null, finFirst = true;
+  function watchScreenFinale() {
+    db.ref('finale').on('value', (snap) => {
+      const f = snap.val(), box = $('scr-finale');
+      const first = finFirst; finFirst = false;
+      if (!f || !f.active) { box.classList.add('hidden'); finPrevStep = null; return; }
+      const list = f.list || [], step = f.step || 0;
+      box.classList.remove('hidden');
+      const shown = list.slice(list.length - step);
+      $('finale-list').innerHTML = shown.map((t, i) =>
+        `<div class="fin-row${t.rank === 1 ? ' top1' : ''}${i === 0 ? ' pop' : ''}"><span class="fr">${t.rank}位</span><span class="fn">${escapeHtml(t.name)}</span><span>${t.score} pt</span></div>`).join('');
+      if (!first) {
+        stopThink();
+        if (finPrevStep === null) SND.finaleStart();
+        else if (step > finPrevStep) { if (shown.length && shown[0].rank === 1) SND.finale(); else SND.rank(); }
+      }
+      finPrevStep = step;
+    });
+  }
+
   // ==================== プロジェクター画面 ====================
   if (isScreen) {
     document.body.classList.add('screen');
@@ -592,17 +788,18 @@
     });
   }
   function startScreen() {
+    keepAwake();
+    watchScreenFinale();
     db.ref('teams').on('value', (snap) => {
-      const list = Object.values(snap.val() || {}).sort((a, b) => (b.score || 0) - (a.score || 0));
-      $('scr-ranking').innerHTML = list.slice(0, 10).map((t, i) => {
-        const r = i + 1;
-        return `<tr class="${r <= 3 ? 'rank-' + r : ''}"><td>${r}位</td><td>${escapeHtml(t.name || '')}</td><td>${t.score || 0} pt</td></tr>`;
-      }).join('');
+      const list = rankedList(snap.val());
+      $('scr-ranking').innerHTML = list.slice(0, 10).map(t =>
+        `<tr class="${t.rank <= 3 ? 'rank-' + t.rank : ''}"><td>${t.rank}位</td><td>${escapeHtml(t.name)}</td><td>${t.score} pt</td></tr>`).join('');
     });
     db.ref('gameState').on('value', (snap) => {
       const st = snap.val();
       if (!st) { $('scr-status').textContent = '次の問題をお待ちください'; return; }
       const q = st.question;
+      handleSound(st);
       const map = { OPEN: '★ 回答受付中！ ★', CLOSED: '回答締め切り！', REVEALED: `正解は【 ${st.correctAnswer} 】！`, WAITING: '次の問題をお待ちください' };
       $('scr-status').textContent = map[st.status] || '';
       $('scr-qwrap').classList.toggle('hidden', !q || st.status === 'WAITING');
