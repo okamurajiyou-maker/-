@@ -75,6 +75,10 @@
   .fin-row.top1 .fr{color:#000}
   .fin-row.pop{animation:pop .4s ease}
   .ans-btn.reg{outline:4px solid var(--gold);box-shadow:0 0 14px var(--gold)}
+  .snd-gate{position:fixed;inset:0;z-index:70;background:rgba(5,8,20,.96);display:flex;align-items:center;justify-content:center;text-align:center;font-size:2.2rem;font-weight:bold;color:var(--gold);cursor:pointer;padding:24px;line-height:1.6}
+  .fin-row{font-size:2.8rem !important}
+  .fin-row.top1{font-size:4.2rem !important}
+  .finale-title{font-size:3.6rem}
 </style>
 </head>
 <body>
@@ -112,7 +116,8 @@
 
   <!-- プロジェクター用 -->
   <div id="screen-view" class="hidden">
-    <button id="snd-btn" class="snd-btn" onclick="toggleSound()">🔇 クリックで音を有効にする</button>
+    <div id="snd-gate" class="snd-gate" onclick="enableSound()">🔊 この画面をクリックして開始<br><small style="font-size:1.2rem;color:#fff;">（効果音・BGMが有効になります。音量も確認してください）</small></div>
+    <button id="snd-btn" class="snd-btn hidden" onclick="toggleSound()">🔊 音あり（クリックでミュート）</button>
     <div id="scr-finale" class="finale hidden">
       <div class="finale-title">🏆 結果発表 🏆</div>
       <div id="finale-list"></div>
@@ -128,10 +133,6 @@
       </div>
     </div>
     <div id="scr-fastest" class="fastest-box hidden" style="font-size:1.6rem"></div>
-    <div class="admin-box">
-      <h3>総合成績ランキング（上位10チーム）</h3>
-      <table><tbody id="scr-ranking"></tbody></table>
-    </div>
   </div>
 
   <!-- 司会者ログイン -->
@@ -219,7 +220,7 @@
         <h3>結果発表・保存・チーム管理</h3>
         <div id="finale-info" style="margin-bottom:8px;">結果発表は未開始です</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#8a6d00;" onclick="finaleStart()">🏆 結果発表スタート（上位10チーム）</button>
+          <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#8a6d00;" onclick="finaleStart()">🏆 結果発表スタート（3位から）</button>
           <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#009944;" onclick="finaleNext()">次の順位を発表</button>
           <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#444;" onclick="finaleEnd()">結果発表を終了</button>
           <button class="control-btn" style="width:auto;margin:0;padding:10px 14px;background:#0068b7;" onclick="exportCsv()">結果をCSV保存</button>
@@ -581,19 +582,21 @@
   function renderFinaleInfo() {
     const f = finaleState;
     $('finale-info').textContent = (f && f.active)
-      ? `結果発表中：${f.step || 0} / ${(f.list || []).length} 位まで公開`
-      : '結果発表は未開始です（プロジェクター画面に表示されます）';
+      ? `結果発表中：${f.step || 0} / ${f.total || (f.list || []).length} 段階を公開（3位→2位→1位の順）`
+      : '結果発表は未開始です（3位から順にプロジェクター画面へ表示されます）';
   }
   function finaleStart() {
-    const list = rankedList(allTeamsCache).slice(0, 10).map(t => ({ rank: t.rank, name: t.name, score: t.score }));
+    const list = rankedList(allTeamsCache).filter(t => t.rank <= 3).map(t => ({ rank: t.rank, name: t.name, score: t.score }));
     if (!list.length) { alert('チームがありません'); return; }
-    if (!confirm('現在の順位で結果発表を始めます。プロジェクター画面が結果発表の画面に切り替わります。よろしいですか？')) return;
-    db.ref('finale').set({ active: true, step: 0, list });
+    const total = new Set(list.map(t => t.rank)).size;
+    if (!confirm('現在の順位で結果発表を始めます。3位から順に発表します。プロジェクター画面が結果発表の画面に切り替わります。よろしいですか？')) return;
+    db.ref('finale').set({ active: true, step: 0, total, list });
   }
   function finaleNext() {
     const f = finaleState;
     if (!f || !f.active) { alert('先に「結果発表スタート」を押してください'); return; }
-    if ((f.step || 0) >= (f.list || []).length) { alert('すべての順位を発表しました'); return; }
+    const total = f.total || (f.list || []).length;
+    if ((f.step || 0) >= total) { alert('すべての順位を発表しました'); return; }
     db.ref('finale/step').set((f.step || 0) + 1);
   }
   function finaleEnd() { db.ref('finale').remove(); }
@@ -703,12 +706,40 @@
 
   // ==================== 効果音（プロジェクター画面のみ・Web Audio） ====================
   let actx = null, soundOn = false, thinkTimer = null, thinkStartTimer = null;
-  function toggleSound() {
+  const FILES = {};
+  let loopFile = null, shotFile = null;
+  // sounds フォルダに mp3 を置くと、同名の効果音・BGMに差し替わります
+  function probeFiles() {
+    ['question', 'think', 'closed', 'correct', 'none', 'rank', 'finale-start', 'finale'].forEach(n => {
+      const a = new Audio('sounds/' + n + '.mp3');
+      a.preload = 'auto';
+      a.addEventListener('canplaythrough', () => { FILES[n] = a; }, { once: true });
+      a.load();
+    });
+  }
+  function playFile(n, loop) {
+    const a = FILES[n];
+    if (!a || !soundOn) return false;
+    if (loop) { stopLoopFile(); loopFile = a; } else { if (shotFile) shotFile.pause(); shotFile = a; }
+    a.loop = !!loop; a.currentTime = 0; a.play().catch(() => {});
+    return true;
+  }
+  function stopLoopFile() { if (loopFile) { loopFile.pause(); loopFile = null; } }
+  function enableSound() {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
     actx.resume();
+    soundOn = true;
+    $('snd-gate').classList.add('hidden');
+    $('snd-btn').classList.remove('hidden');
+    $('snd-btn').textContent = '🔊 音あり（クリックでミュート）';
+    probeFiles();
+    [523, 659, 784].forEach((f, i) => tone(f, i * .1, .25, 'triangle', .25));
+  }
+  function toggleSound() {
     soundOn = !soundOn;
     $('snd-btn').textContent = soundOn ? '🔊 音あり（クリックでミュート）' : '🔇 ミュート中（クリックで音あり）';
-    if (soundOn) tone(880, 0, .15, 'triangle', .25); else stopThink();
+    if (soundOn) { actx.resume(); tone(880, 0, .15, 'triangle', .25); }
+    else { stopThink(); if (shotFile) shotFile.pause(); }
   }
   function tone(f, at, dur, type, vol) {
     if (!soundOn || !actx) return;
@@ -730,23 +761,37 @@
     const n = Math.floor(sec / .06);
     for (let i = 0; i < n; i++) drum(i * .06, .12 + .3 * i / n);
   }
-  function stopThink() { clearTimeout(thinkStartTimer); clearInterval(thinkTimer); thinkTimer = null; }
+  function stopThink() { clearTimeout(thinkStartTimer); clearInterval(thinkTimer); thinkTimer = null; stopLoopFile(); }
   const SND = {
-    question() { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .12, .3, 'triangle', .25)); tone(1047, .5, .5, 'triangle', .2); },
-    think() {
-      stopThink(); let n = 0;
-      thinkTimer = setInterval(() => { if (n % 4 === 0) drum(0, .45); tone(n % 2 ? 660 : 880, 0, .06, 'square', .08); n++; }, 500);
+    question() {
+      if (playFile('question')) return;
+      [523, 659, 784, 1047].forEach((f, i) => tone(f, i * .12, .3, 'triangle', .25)); tone(1047, .5, .5, 'triangle', .2);
     },
-    closed() { drum(0, .6); tone(196, 0, .6, 'sawtooth', .18); tone(147, 0, .6, 'sawtooth', .15); },
+    think() {
+      stopThink();
+      if (playFile('think', true)) return;
+      let n = 0;
+      const bass = [110, 110, 110, 110, 98, 98, 131, 131], arp = [440, 523, 659, 523, 440, 523, 784, 659];
+      thinkTimer = setInterval(() => {
+        const i = n % 8;
+        if (i % 2 === 0) drum(0, .4);
+        tone(bass[i], 0, .22, 'sawtooth', .09);
+        tone(arp[i], 0, .2, 'square', .06);
+        n++;
+      }, 250);
+    },
+    closed() { if (playFile('closed')) return; drum(0, .6); tone(196, 0, .6, 'sawtooth', .18); tone(147, 0, .6, 'sawtooth', .15); },
     correct() {
+      if (playFile('correct')) return;
       drumroll(.6);
       [523, 659, 784].forEach(f => tone(f, .65, 1.0, 'triangle', .22));
       [1047, 1319, 1568].forEach((f, i) => tone(f, .75 + i * .1, .6, 'triangle', .18));
     },
-    none() { [392, 330, 262].forEach((f, i) => tone(f, i * .28, .3, 'sawtooth', .15)); },
-    rank() { drum(0, .6); tone(784, .05, .35, 'triangle', .25); },
-    finaleStart() { drumroll(1.2); tone(523, 1.25, .5, 'triangle', .22); },
+    none() { if (playFile('none')) return; [392, 330, 262].forEach((f, i) => tone(f, i * .28, .3, 'sawtooth', .15)); },
+    rank() { if (playFile('rank')) return; drum(0, .6); tone(784, .05, .35, 'triangle', .25); },
+    finaleStart() { if (playFile('finale-start')) return; drumroll(1.2); tone(523, 1.25, .5, 'triangle', .22); },
     finale() {
+      if (playFile('finale')) return;
       drumroll(1.2);
       [523, 659, 784, 1047].forEach(f => tone(f, 1.25, 1.6, 'triangle', .2));
       [1047, 1319, 1568, 2093].forEach((f, i) => tone(f, 1.35 + i * .12, .7, 'triangle', .16));
@@ -773,14 +818,17 @@
       const first = finFirst; finFirst = false;
       if (!f || !f.active) { box.classList.add('hidden'); finPrevStep = null; return; }
       const list = f.list || [], step = f.step || 0;
+      const ranks = [...new Set(list.map(t => t.rank))].sort((a, b) => b - a);
+      const opened = new Set(ranks.slice(0, step));
+      const newest = step > 0 ? ranks[step - 1] : null;
+      const medal = { 1: '🥇', 2: '🥈', 3: '🥉' };
       box.classList.remove('hidden');
-      const shown = list.slice(list.length - step);
-      $('finale-list').innerHTML = shown.map((t, i) =>
-        `<div class="fin-row${t.rank === 1 ? ' top1' : ''}${i === 0 ? ' pop' : ''}"><span class="fr">${t.rank}位</span><span class="fn">${escapeHtml(t.name)}</span><span>${t.score} pt</span></div>`).join('');
+      $('finale-list').innerHTML = list.filter(t => opened.has(t.rank)).map(t =>
+        `<div class="fin-row${t.rank === 1 ? ' top1' : ''}${t.rank === newest ? ' pop' : ''}"><span class="fr">${medal[t.rank] || ''}${t.rank}位</span><span class="fn">${escapeHtml(t.name)}</span><span>${t.score} pt</span></div>`).join('');
       if (!first) {
         stopThink();
         if (finPrevStep === null) SND.finaleStart();
-        else if (step > finPrevStep) { if (shown.length && shown[0].rank === 1) SND.finale(); else SND.rank(); }
+        else if (step > finPrevStep) { if (newest === 1) SND.finale(); else SND.rank(); }
       }
       finPrevStep = step;
     });
@@ -799,14 +847,9 @@
   function startScreen() {
     keepAwake();
     watchScreenFinale();
-    db.ref('teams').on('value', (snap) => {
-      const list = rankedList(snap.val());
-      $('scr-ranking').innerHTML = list.slice(0, 10).map(t =>
-        `<tr class="${t.rank <= 3 ? 'rank-' + t.rank : ''}"><td>${t.rank}位</td><td>${escapeHtml(t.name)}</td><td>${t.score} pt</td></tr>`).join('');
-    });
-    db.ref('gameState').on('value', (snap) => {
+        db.ref('gameState').on('value', (snap) => {
       const st = snap.val();
-      if (!st) { $('scr-status').textContent = '次の問題をお待ちください'; return; }
+      if (!st) { $('scr-status').textContent = '次の問題をお待ちください'; if (!sndPrev) sndPrev = { qid: null, status: 'WAITING' }; return; }
       const q = st.question;
       handleSound(st);
       const map = { OPEN: '★ 回答受付中！ ★', CLOSED: '回答締め切り！', REVEALED: `正解は【 ${st.correctAnswer} 】！`, WAITING: '次の問題をお待ちください' };
