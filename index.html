@@ -422,7 +422,8 @@
       const state = snap.val();
       if (!state) return;
       adminStatus = state.status;
-      $('admin-q-now').textContent = state.question ? '出題中：' + state.question.text : '';
+      adminLastState = state;
+      updateAdminQNow();
       if (state.questionId !== adminCurrentQId) { adminCurrentQId = state.questionId; watchAnswers(adminCurrentQId); }
       const map = { OPEN: '回答受付中！', CLOSED: '受付締め切り', REVEALED: `正解発表済み（${state.correctAnswer}）`, WAITING: '待機中' };
       $('admin-state-text').textContent = map[state.status] || '待機中';
@@ -498,7 +499,14 @@
   }
 
   // ==================== 問題リスト ====================
-  let qItems = [], qIndex = 0, currentAnswer = null;
+  let qItems = [], qIndex = 0, currentAnswer = null, adminLastState = null;
+  function updateAdminQNow() {
+    const st = adminLastState, el = $('admin-q-now');
+    if (!st || !st.question) { el.textContent = ''; return; }
+    let t = '出題中：' + st.question.text;
+    if (currentAnswer) t += '\n正解：' + currentAnswer + (st.question[currentAnswer] ? '（' + st.question[currentAnswer] + '）' : '');
+    el.textContent = t;
+  }
   function watchQuestions() {
     db.ref('questions').on('value', (snap) => {
       const v = snap.val() || {};
@@ -506,6 +514,8 @@
       qIndex = v.index || 0;
       currentAnswer = v.currentAnswer || null;
       $('btn-reveal-stored').classList.toggle('hidden', !currentAnswer);
+      $('btn-reveal-stored').textContent = currentAnswer ? `★ 登録済みの正解【${currentAnswer}】で発表・採点` : '';
+      updateAdminQNow();
       renderQuestionList();
     });
   }
@@ -513,7 +523,7 @@
     const info = $('ql-info');
     if (!qItems.length) info.textContent = '問題が登録されていません。下の「問題を登録・入れ替える」から表を貼り付けてください';
     else if (qIndex >= qItems.length) info.textContent = `全${qItems.length}問が終了しました（「この番号の問題へ移動」で戻れます）`;
-    else info.innerHTML = `次は <strong style="color:var(--gold)">第${qIndex + 1}問 / 全${qItems.length}問</strong><br>${escapeHtml(qItems[qIndex].text)}`;
+    else info.innerHTML = `次は <strong style="color:var(--gold)">第${qIndex + 1}問 / 全${qItems.length}問</strong><br>${escapeHtml(qItems[qIndex].text)}${qItems[qIndex].answer ? '<br><span style="color:var(--gold)">正解：' + qItems[qIndex].answer + '（' + escapeHtml(qItems[qIndex][qItems[qIndex].answer] || '') + '）</span>' : ''}`;
     $('ql-list').innerHTML = qItems.map((q, i) =>
       `<li${i === qIndex ? ' style="color:var(--gold);font-weight:bold"' : ''}>${escapeHtml(q.text)}<br><small>A:${escapeHtml(q.A || '')} / B:${escapeHtml(q.B || '')} / C:${escapeHtml(q.C || '')} / D:${escapeHtml(q.D || '')}${q.answer ? ' / 正解:' + q.answer : ''}${q.points ? ' / ' + q.points + 'pt' : ''}</small></li>`
     ).join('');
@@ -532,7 +542,7 @@
   }
   function revealStored() {
     if (!currentAnswer) return;
-    if (confirm('登録済みの正解で採点して発表します。よろしいですか？')) revealAnswer(currentAnswer);
+    if (confirm(`登録済みの正解【${currentAnswer}】で採点して発表します。よろしいですか？`)) revealAnswer(currentAnswer);
   }
   function shiftIndex(d) {
     db.ref('questions/index').set(Math.min(Math.max(qIndex + d, 0), qItems.length));
